@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sandevistan Cursor</title>
+  <style>
+    :root { --ui-size: 18px; }
+    html,body { height:100%; margin:0; background:black; cursor:none; overflow:hidden; }
+    /* main core */
+    .cursor-core {
+      position: fixed;
+      width: var(--ui-size);
+      height: var(--ui-size);
+      border-radius: 50%;
+      pointer-events: none;
+      transform: translate(-50%,-50%);
+      z-index: 1001;
+      transition: box-shadow 120ms linear, background 120ms linear;
+    }
+    /* streak */
+    .cursor-streak {
+      position: fixed;
+      border-radius: 50%;
+      pointer-events: none;
+      transform-origin: center;
+      opacity: 0.9;
+      z-index: 1000;
+    }
+    @keyframes fadeTrail {
+      from { opacity: .9; transform: scale(1); }
+      to   { opacity: 0; transform: scale(.3); }
+    }
+
+    /* flash overlay */
+    .flash-overlay {
+      position: fixed; inset:0;
+      pointer-events:none;
+      z-index: 999;
+      opacity:0;
+      background: radial-gradient(circle, rgba(0,255,255,0.28) 0%, rgba(0,0,0,0.85) 75%);
+    }
+    @keyframes flashEffect {
+      0% { opacity:0; }
+      15%{ opacity:1; }
+      100%{ opacity:0; }
+    }
+
+    /* enable-sound button */
+    #enable-sound-btn {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      z-index: 2000;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(0,255,255,0.08);
+      color: #bff;
+      border: 1px solid rgba(0,255,255,0.18);
+      backdrop-filter: blur(4px);
+      cursor: pointer;
+      font-family: system-ui, sans-serif;
+    }
+    #enable-sound-btn.small { padding:6px 8px; font-size:13px; }
+
+    /* simple instructions label */
+    #instr { position: fixed; left: 16px; bottom:72px; color:#9ef; font-family:system-ui; font-size:13px; opacity:.9; }
+  </style>
+</head>
+<body>
+  <div id="cursor-core" class="cursor-core"></div>
+  <div id="flash" class="flash-overlay"></div>
+
+  <!-- put your sfx file in same folder, or replace src with absolute URL like https://USERNAME.github.io/sandevistan.mp3 -->
+  <audio id="sandevistan-sound" src="sandevistan.mp3" preload="auto"></audio>
+
+  <button id="enable-sound-btn" class="small">Enable Sound</button>
+  <div id="instr">Click "Enable Sound" once to allow whoosh SFX. Then move fast to trigger Sandevistan.</div>
+
+<script>
+(async () => {
+  // elements
+  const core = document.getElementById('cursor-core');
+  const flash = document.getElementById('flash');
+  const sfxEl = document.getElementById('sandevistan-sound');
+  const btn = document.getElementById('enable-sound-btn');
+
+  // AudioContext for unlocking & future WebAudio usage (optional)
+  let audioCtx = null;
+  let soundEnabled = localStorage.getItem('sandevistanSoundEnabled') === 'true';
+
+  function hideEnableButton() {
+    btn.style.display = 'none';
+    document.getElementById('instr').style.display = 'none';
+  }
+  if (soundEnabled) hideEnableButton();
+
+  // enable sound: resume audio context (user gesture) and play a tiny bit to "unlock"
+  btn.addEventListener('click', async () => {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      await audioCtx.resume();
+      // Play once (gesture) to unlock — some browsers require the play() call to be inside the gesture.
+      await sfxEl.play().catch(()=>{ /* ignore */ });
+      sfxEl.pause();
+      sfxEl.currentTime = 0;
+      localStorage.setItem('sandevistanSoundEnabled','true');
+      soundEnabled = true;
+      hideEnableButton();
+    } catch (err) {
+      console.warn('Unable to enable sound yet:', err);
+    }
+  });
+
+  // core follows mouse
+  let lastX = 0, lastY = 0, lastTime = Date.now();
+  document.addEventListener('mousemove', (e) => {
+    const now = Date.now();
+    const dt = Math.max(1, now - lastTime);
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    const dist = Math.hypot(dx, dy);
+    const speed = dist / dt; // px per ms
+
+    lastX = e.clientX; lastY = e.clientY; lastTime = now;
+
+    // move core
+    core.style.left = e.clientX + 'px';
+    core.style.top  = e.clientY + 'px';
+
+    // hue cycle
+    const hue = (Date.now() / 5) % 360;
+    const bg = `hsl(${hue},100%,60%)`;
+    core.style.background = bg;
+    core.style.boxShadow = `0 0 14px ${bg}, 0 0 36px ${bg}`;
+
+    // streak
+    const streak = document.createElement('div');
+    streak.className = 'cursor-streak';
+    streak.style.left = e.clientX + 'px';
+    streak.style.top  = e.clientY + 'px';
+
+    const size = Math.min(100, 8 + speed * 3.0);
+    streak.style.width = size + 'px';
+    streak.style.height = Math.max(6, size / 3) + 'px';
+    streak.style.background = `linear-gradient(90deg, ${bg}, rgba(255,255,255,0.12))`;
+    streak.style.filter = `blur(${Math.min(speed * 1.2, 16)}px)`;
+    streak.style.transform = `translate(-50%,-50%) rotate(${Math.atan2(dy,dx)}rad)`;
+
+    const duration = Math.min(1.8, 0.25 + speed * 0.02); // linger longer if faster
+    streak.style.animation = `fadeTrail ${duration}s linear forwards`;
+
+    document.body.appendChild(streak);
+    setTimeout(()=> streak.remove(), duration * 1000 + 50);
+
+    // flash + sound threshold
+    if (speed > 2.8) {
+      flash.style.animation = 'flashEffect 0.55s ease-out';
+      // reset animation so it can trigger again
+      setTimeout(()=> flash.style.animation = '', 600);
+
+      // play whoosh only if enabled
+      if (soundEnabled) {
+        // create a short, one-off Audio to avoid cutting the main <audio> element
+        try {
+          const s = new Audio(sfxEl.src);
+          // scale volume by speed (clamped)
+          s.volume = Math.min(1, 0.45 + Math.min(speed/6, 0.55));
+          s.currentTime = 0;
+          s.play().catch(()=>{ /* may be blocked if not allowed this session */ });
+        } catch (err) {
+          console.warn('SFX play failed', err);
+        }
+      }
+    }
+  });
+
+  // small fallback: if page receives a tap/click anywhere and sound isn't enabled, auto-enable (gesture)
+  document.addEventListener('click', async () => {
+    if (!soundEnabled) {
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        await audioCtx.resume();
+        await sfxEl.play().catch(()=>{});
+        sfxEl.pause();
+        sfxEl.currentTime = 0;
+        localStorage.setItem('sandevistanSoundEnabled','true');
+        soundEnabled = true;
+        hideEnableButton();
+      } catch(e) { /* ignore */ }
+    }
+  });
+
+})();
+</script>
+</body>
+</html>
